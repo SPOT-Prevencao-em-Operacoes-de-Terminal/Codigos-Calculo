@@ -6,10 +6,10 @@ import mysql.connector
 import psutil as p
 
 config = {
-    "host": "localhost",
+    "host": "32.200.0.73",
     "port": 3306,
-    "user": "root",
-    "password": "Naelu1821@",
+    "user": "user_SPOT",
+    "password": "Spot2026!",
     "database": "spot_bd",
 }
 
@@ -20,7 +20,7 @@ sistema = platform.system()
 
 if sistema != "Linux":
     import machineid  
-    uuid_atual = machineid.id()
+    uuid_atual = machineid.id() #verificando que tipo de maquina é 
 else:
     uuid_atual = uuid.getnode()
 
@@ -31,7 +31,7 @@ def obter_id_maquina(uuid_maquina):
     resultado = cursor.fetchone()
 
     print(f"Resultado da busca por UUID: {resultado}")
-    if resultado:
+    if resultado:                                           #função para requirir o uuid da maquina 
         return resultado[0]
     else:
         raise ValueError(
@@ -43,7 +43,7 @@ fk_maquina = obter_id_maquina(uuid_atual)
 
 
 def verificacao_limites(fkMaquina):
-    sql = "SELECT fk_servidor FROM configuracao WHERE fk_servidor = %s"
+    sql = "SELECT fk_servidor FROM configuracao WHERE fk_servidor = %s"  #verificando se essa maquina tem um configuração especifica 
     cursor.execute(sql, (fkMaquina,))
     resultado = cursor.fetchall()  
 
@@ -51,8 +51,8 @@ def verificacao_limites(fkMaquina):
 
 
 def limites_default(fkMaquina, fkMetrica, limite):
-    sql = "INSERT INTO configuracao (fk_servidor, fk_componente, limite) VALUES (%s, %s, %s)"
-    cursor.execute(sql, (fkMaquina, fkMetrica, limite))
+    sql = "INSERT INTO configuracao (fk_servidor, fk_componente, limite) VALUES (%s, %s, %s)" 
+    cursor.execute(sql, (fkMaquina, fkMetrica, limite))    #caso o cliente nao tenha configuração inserimos uma por default
     conexao.commit()  
 
 
@@ -70,7 +70,7 @@ else:
 
 
 def insert_leitura(fkMaquina):
-    print("Iniciando monitoramento de hardware... ")     
+    print("Iniciando monitoramento de hardware... ")     #iniciando insersao no banco 
 
     try: 
         while True:
