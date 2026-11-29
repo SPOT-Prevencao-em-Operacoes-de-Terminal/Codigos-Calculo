@@ -3,6 +3,7 @@ import platform
 import time
 import uuid
 import os
+import sys
 import smtplib
 import mysql.connector
 import psutil as p
@@ -21,11 +22,30 @@ cursor = conexao.cursor()
 
 sistema = platform.system()
 
-if sistema != "Linux":
-    import machineid
-    uuid_atual = machineid.id()
-else:
-    uuid_atual = str(uuid.getnode())
+
+def obter_uuid_maquina():
+    if len(sys.argv) > 1 and sys.argv[1].strip():
+        return sys.argv[1].strip()
+
+    if sistema == "Linux":
+        caminhos = [
+            "/etc/machine-id",
+            "/var/lib/dbus/machine-id"
+        ]
+
+        for caminho in caminhos:
+            if os.path.exists(caminho):
+                with open(caminho, "r") as arquivo:
+                    identificador = arquivo.read().strip()
+
+                if identificador:
+                    return identificador
+
+        raise ValueError("Não foi possível obter o machine-id do Linux.")
+
+    else:
+        import machineid
+        return machineid.id()
 
 
 def obter_id_maquina(uuid_maquina):
@@ -33,7 +53,7 @@ def obter_id_maquina(uuid_maquina):
     cursor.execute(sql, (uuid_maquina,))
     resultado = cursor.fetchone()
 
-    print(f"Resultado da busca por UUID: {resultado}")
+    print(f"Resultado da busca por UUID ({uuid_maquina}): {resultado}")
     if resultado:
         return resultado[0]
     else:
@@ -42,6 +62,7 @@ def obter_id_maquina(uuid_maquina):
         )
 
 
+uuid_atual = obter_uuid_maquina()
 fk_maquina = obter_id_maquina(uuid_atual)
 
 
