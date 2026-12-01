@@ -6,7 +6,7 @@ import mysql.connector
 import psutil as p
 
 config = {
-    "host": "32.200.0.73",
+    "host": "localhost",
     "port": 3306,
     "user": "user_SPOT",
     "password": "Spot2026!",
