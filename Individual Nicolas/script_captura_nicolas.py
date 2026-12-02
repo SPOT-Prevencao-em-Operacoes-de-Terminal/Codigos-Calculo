@@ -424,9 +424,20 @@ def buscar_limites_servidor(cursor, fk_maquina, componentes):
     }
 
 
-def coletar_dados_relatorio_ram(cursor, fk_maquina, limite_leituras=25, limite_alertas=10):
-    """Consulta o spot_bd para montar os dados do relatório PDF de Memória RAM."""
+def _amostrar_serie(pontos, max_pontos=60):
+    """Reduz a quantidade de pontos para o gráfico mantendo o início e o fim do período."""
+    total = len(pontos)
+    if total <= max_pontos:
+        return pontos
+    passo = (total - 1) / (max_pontos - 1)
+    return [pontos[round(i * passo)] for i in range(max_pontos)]
+
+
+def coletar_dados_relatorio_ram(cursor, fk_maquina, max_pontos_grafico=60, limite_alertas=25):
+    """Consulta o spot_bd para montar o resumo diário (00:00 até agora) do relatório PDF."""
     servidor = obter_dados_servidor(cursor, fk_maquina)
+    agora = dt.datetime.now()
+    inicio_dia = agora.replace(hour=0, minute=0, second=0, microsecond=0)
 
     placeholders = ", ".join(["%s"] * len(COMPONENTES_RELATORIO_RAM))
 
@@ -460,24 +471,27 @@ def coletar_dados_relatorio_ram(cursor, fk_maquina, limite_leituras=25, limite_a
                 "limite": None,
             }
 
-    sql_leitura_comp = """
+    sql_leitura_dia = """
         SELECT valor, dia_hora
         FROM leitura
         WHERE fk_configServidor = %s
           AND fk_configComponente = %s
-        ORDER BY dia_hora DESC, id_leitura DESC
-        LIMIT %s
+          AND dia_hora >= %s
+        ORDER BY dia_hora ASC, id_leitura ASC
     """
-    series = {comp_id: [] for comp_id in COMPONENTES_RELATORIO_RAM}
+    series_completas = {comp_id: [] for comp_id in COMPONENTES_RELATORIO_RAM}
+    series_grafico = {comp_id: [] for comp_id in COMPONENTES_RELATORIO_RAM}
+
     for comp_id in COMPONENTES_RELATORIO_RAM:
-        cursor.execute(sql_leitura_comp, (fk_maquina, comp_id, limite_leituras))
+        cursor.execute(sql_leitura_dia, (fk_maquina, comp_id, inicio_dia))
         pontos_comp = []
         for valor, dia_hora in cursor.fetchall():
             if isinstance(dia_hora, str):
                 dia_hora = dt.datetime.strptime(dia_hora, "%Y-%m-%d %H:%M:%S")
             pontos_comp.append((dia_hora, float(valor)))
-        pontos_comp.reverse()
-        series[comp_id] = pontos_comp
+
+        series_completas[comp_id] = pontos_comp
+        series_grafico[comp_id] = _amostrar_serie(pontos_comp, max_pontos=max_pontos_grafico)
 
     kpis = []
     pior_nivel = 0
@@ -485,7 +499,7 @@ def coletar_dados_relatorio_ram(cursor, fk_maquina, limite_leituras=25, limite_a
 
     for comp_id in COMPONENTES_RELATORIO_RAM:
         meta = configs[comp_id]
-        pontos = series[comp_id]
+        pontos = series_completas[comp_id]
         valores = [v for _, v in pontos]
 
         if valores:
@@ -528,10 +542,11 @@ def coletar_dados_relatorio_ram(cursor, fk_maquina, limite_leituras=25, limite_a
             AND cfg.fk_servidor = l.fk_configServidor
         WHERE l.fk_configServidor = %s
           AND l.fk_configComponente IN ({placeholders})
+          AND l.dia_hora >= %s
         ORDER BY l.dia_hora DESC, a.id_alerta DESC
         LIMIT %s
     """
-    cursor.execute(sql_alertas, (fk_maquina, *COMPONENTES_RELATORIO_RAM, limite_alertas))
+    cursor.execute(sql_alertas, (fk_maquina, *COMPONENTES_RELATORIO_RAM, inicio_dia, limite_alertas))
     alertas = []
     for row in cursor.fetchall():
         data_alerta = row[3]
@@ -549,14 +564,17 @@ def coletar_dados_relatorio_ram(cursor, fk_maquina, limite_leituras=25, limite_a
         })
 
     saude_geral = {0: "SAUDÁVEL", 1: "ATENÇÃO", 2: "CRÍTICO"}[pior_nivel]
+    total_leituras_dia = max((len(pts) for pts in series_completas.values()), default=0)
 
     return {
-        "gerado_em": dt.datetime.now(),
+        "gerado_em": agora,
+        "inicio_periodo": inicio_dia,
+        "total_leituras_dia": total_leituras_dia,
         "servidor": servidor,
         "saude_geral": saude_geral,
         "kpis": kpis,
         "configs": configs,
-        "series": series,
+        "series": series_grafico,
         "alertas": alertas,
         "top_processos": obter_top_processos_ram(limite=5),
     }
@@ -1099,10 +1117,10 @@ def _montar_diagnostico_ram(dados_relatorio):
     qtd_alertas = len(dados_relatorio.get("alertas") or [])
     if qtd_alertas > 0:
         observacoes.append(
-            f"- Alertas recentes: {qtd_alertas} ocorrência(s) listada(s) no histórico abaixo."
+            f"- Alertas no dia: {qtd_alertas} ocorrência(s) listada(s) no histórico abaixo."
         )
     else:
-        observacoes.append("- Alertas recentes: nenhum alerta de RAM registrado no histórico consultado.")
+        observacoes.append("- Alertas no dia: nenhum alerta de RAM registrado no período consultado.")
 
     return observacoes
 
@@ -1159,7 +1177,10 @@ def gerar_relatorio_pdf_ram(dados_relatorio, diretorio_saida=None):
     pdf.texto(
         pdf.MARGEM_ESQ + 12,
         pdf.y + 47,
-        f"Gerado em: {gerado_em.strftime('%d/%m/%Y %H:%M:%S')}",
+        (
+            f"Resumo do dia: {dados_relatorio['inicio_periodo'].strftime('%d/%m/%Y %H:%M')} "
+            f"até {gerado_em.strftime('%H:%M:%S')} ({dados_relatorio['total_leituras_dia']} leituras)"
+        ),
         tamanho=8.2,
         cor="#CBD5E1",
     )
@@ -1170,7 +1191,7 @@ def gerar_relatorio_pdf_ram(dados_relatorio, diretorio_saida=None):
     pdf.y += h_header + 10
 
     # Seção 1: Tabela Resumo de KPIs
-    pdf.titulo_secao("1. Resumo de KPIs e Saúde da Memória RAM")
+    pdf.titulo_secao("1. Resumo de KPIs e Saúde da Memória RAM (Dia Atual)")
 
     def _fmt(val, unidade):
         return f"{val:.2f} {unidade}" if val is not None else "--"
@@ -1211,12 +1232,12 @@ def gerar_relatorio_pdf_ram(dados_relatorio, diretorio_saida=None):
         pdf.paragrafo(linha_diag, tamanho=8.5, cor="#1E293B", recuo=4.0, espacamento=12.0)
 
     # Seção 3: Gráficos Históricos
-    pdf.titulo_secao("3. Comportamento Recente (Série Histórica)")
+    pdf.titulo_secao("3. Comportamento no Dia (Série Histórica)")
     _desenhar_grafico_ram_gb(pdf, dados_relatorio["series"], dados_relatorio["configs"])
     _desenhar_grafico_swap_processo(pdf, dados_relatorio["series"])
 
     # Seção 4: Alertas de RAM
-    pdf.titulo_secao("4. Últimos Alertas de RAM Registrados")
+    pdf.titulo_secao("4. Alertas de RAM Registrados Hoje")
     alertas = dados_relatorio.get("alertas") or []
     if alertas:
         linhas_alerta = []
@@ -1243,7 +1264,7 @@ def gerar_relatorio_pdf_ram(dados_relatorio, diretorio_saida=None):
         )
     else:
         pdf.paragrafo(
-            "Nenhum alerta de RAM registrado até o momento para este servidor.",
+            "Nenhum alerta de RAM registrado até o momento no dia de hoje para este servidor.",
             tamanho=8.5,
             cor="#475569",
         )
@@ -1268,7 +1289,7 @@ def gerar_e_enviar_relatorio_ram(
         servidor = dados["servidor"]
         destinatarios = buscar_emails_empresa(cursor, servidor["fk_empresa"])
         assunto = (
-            f"SPOT | Relatório de Memória RAM - {servidor['hostname']} "
+            f"SPOT | Relatório Diário de Memória RAM - {servidor['hostname']} "
             f"[{dados['saude_geral']}]"
         )
         resumo_kpis = "\n".join(
@@ -1279,11 +1300,11 @@ def gerar_e_enviar_relatorio_ram(
         )
         mensagem = f"""Olá!
 
-Segue em anexo o relatório consolidado de monitoramento de Memória RAM do servidor {servidor['hostname']}.
+Segue em anexo o relatório consolidado do dia de monitoramento de Memória RAM do servidor {servidor['hostname']}.
 
 Saúde geral: {dados['saude_geral']}
-Gerado em: {dados['gerado_em'].strftime('%d/%m/%Y %H:%M:%S')}
-Alertas recentes listados: {len(dados['alertas'])}
+Período analisado: {dados['inicio_periodo'].strftime('%d/%m/%Y %H:%M')} até {dados['gerado_em'].strftime('%d/%m/%Y %H:%M:%S')} ({dados['total_leituras_dia']} leituras)
+Alertas registrados hoje: {len(dados['alertas'])}
 
 Resumo dos indicadores:
 {resumo_kpis}
@@ -1456,7 +1477,7 @@ def construir_parser_cli():
     parser.add_argument(
         "--relatorio",
         action="store_true",
-        help="Gera e envia imediatamente o relatório PDF com os dados do spot_bd e encerra.",
+        help="Gera e envia imediatamente o relatório PDF com o resumo do dia do spot_bd e encerra.",
     )
     parser.add_argument(
         "--sem-email",
