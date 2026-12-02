@@ -13,7 +13,7 @@ config = {
     "host": "localhost",
     "port": 3306,
     "user": "user_SPOT",
-    "password": "SPOT2026!",
+    "password": "Spot2026!",
     "database": "spot_bd",
 }
 
@@ -21,6 +21,7 @@ conexao = mysql.connector.connect(**config)
 cursor = conexao.cursor()
 
 sistema = platform.system()
+
 
 
 def obter_uuid_maquina():
@@ -53,6 +54,7 @@ def obter_id_maquina(uuid_maquina):
     cursor.execute(sql, (uuid_maquina,))
     resultado = cursor.fetchone()
 
+           #função para requirir o uuid da maquina 
     print(f"Resultado da busca por UUID ({uuid_maquina}): {resultado}")
     if resultado:
         return resultado[0]
@@ -64,6 +66,7 @@ def obter_id_maquina(uuid_maquina):
 
 uuid_atual = obter_uuid_maquina()
 fk_maquina = obter_id_maquina(uuid_atual)
+
 
 
 def obter_dados_servidor(fkMaquina):
@@ -179,6 +182,7 @@ def verificacao_limites(fkMaquina, fkMetrica):
 
 
 def limites_default(fkMaquina, fkMetrica, limite):
+
     sql = "INSERT INTO configuracao (fk_servidor, fk_componente, limite) VALUES (%s, %s, %s)"
     cursor.execute(sql, (fkMaquina, fkMetrica, limite))
     conexao.commit()
@@ -197,6 +201,7 @@ estados_componentes = {}
 
 
 def insert_leitura(fkMaquina):
+
     print("Iniciando monitoramento de hardware...")
 
     try:
