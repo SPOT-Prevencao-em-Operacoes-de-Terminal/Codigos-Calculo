@@ -45,14 +45,15 @@ def conectar_banco():
 
 
 # ==============================================================================
-# 1. BUSCA DO SERVIDOR 1 E LOG DE NÃO ENCONTRADO
+# 1. IDENTIFICAÇÃO DO SERVIDOR POR UUID
 # ==============================================================================
-def obter_uuid_maquina():
-    """Obtém o UUID/machine-id do servidor (argumento CLI ou /etc/machine-id no Linux)."""
-    if len(sys.argv) > 1 and sys.argv[1].strip():
-        return sys.argv[1].strip()
+def obter_uuid_maquina(uuid_cli=None):
+    """Obtém o identificador único da máquina via CLI, Linux machine-id ou Windows."""
+    if uuid_cli and uuid_cli.strip():
+        return uuid_cli.strip()
 
     sistema = platform.system()
+
     if sistema == "Linux":
         caminhos = ["/etc/machine-id", "/var/lib/dbus/machine-id"]
         for caminho in caminhos:
@@ -61,41 +62,38 @@ def obter_uuid_maquina():
                     identificador = arquivo.read().strip()
                 if identificador:
                     return identificador
-
-    return None
-
-
-def buscar_servidor_alvo(cursor):
-    """
-    Busca o servidor 1 na tabela `servidor`.
-    Se não encontrar, gera log claro de servidor não achado e retorna None.
-    """
-    uuid_maquina = obter_uuid_maquina()
+        raise ValueError("Não foi possível obter o machine-id do Linux.")
 
     try:
-        if uuid_maquina:
-            sql_uuid = "SELECT id_servidor, hostname FROM servidor WHERE id_servidor = 1 OR uuid = %s LIMIT 1"
-            cursor.execute(sql_uuid, (uuid_maquina,))
-        else:
-            sql_id = "SELECT id_servidor, hostname FROM servidor WHERE id_servidor = 1 LIMIT 1"
-            cursor.execute(sql_id)
+        import machineid
 
-        resultado = cursor.fetchone()
-        if not resultado:
-            logger.error(
-                "SERVIDOR NÃO ACHADO: Nenhum registro encontrado para o servidor 1 "
-                "(uuid informado/detectado: %s). Encerrando o script com segurança.",
-                uuid_maquina or "não disponível",
-            )
-            return None
+        return machineid.id()
+    except ImportError:
+        if sistema == "Windows":
+            import winreg
 
-        id_servidor, hostname = resultado
-        logger.info("Servidor localizado com sucesso -> id_servidor=%s | hostname=%s", id_servidor, hostname)
-        return id_servidor
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography"
+            ) as chave:
+                valor, _ = winreg.QueryValueEx(chave, "MachineGuid")
+                if valor:
+                    return str(valor).strip()
+        raise
 
-    except mysql.connector.Error as erro:
-        logger.error("Erro ao consultar a tabela `servidor`: %s", erro)
-        return None
+
+def obter_id_maquina(cursor, uuid_maquina):
+    """Consulta o id_servidor correspondente ao UUID informado."""
+    sql = "SELECT id_servidor FROM servidor WHERE uuid = %s"
+    cursor.execute(sql, (uuid_maquina,))
+    resultado = cursor.fetchone()
+
+    print(f"Resultado da busca por UUID ({uuid_maquina}): {resultado}")
+    if resultado:
+        return resultado[0]
+
+    raise ValueError(
+        f"Máquina com uuid '{uuid_maquina}' não foi encontrada na tabela servidor."
+    )
 
 
 # ==============================================================================
@@ -315,10 +313,9 @@ def iniciar_monitoramento():
 
     try:
         conexao, cursor = conectar_banco()
-        fk_servidor = buscar_servidor_alvo(cursor)
-
-        if fk_servidor is None:
-            return
+        uuid_cli = sys.argv[1] if len(sys.argv) > 1 else None
+        uuid_maquina = obter_uuid_maquina(uuid_cli)
+        fk_servidor = obter_id_maquina(cursor, uuid_maquina)
 
         qtd_cores = p.cpu_count(logical=True) or 1
         metadados = preparar_estrutura_monitoramento(cursor, conexao, fk_servidor, qtd_cores)
