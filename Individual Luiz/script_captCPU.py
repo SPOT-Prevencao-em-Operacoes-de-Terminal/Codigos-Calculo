@@ -23,7 +23,7 @@ logging.basicConfig(
 logger = logging.getLogger("SPOT_CPU_TOS")
 
 DB_CONFIG = {
-    "host": "localhost",
+    "host": "44.218.0.11",
     "port": 3306,
     "user": "user_SPOT",
     "password": "Spot2026!",

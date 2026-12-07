@@ -12,7 +12,7 @@ from email.message import EmailMessage
 config = {
     "host": "localhost",
     "port": 3306,
-    "user": "user_SPOT",
+    "user": "user_Spot",
     "password": "Spot2026!",
     "database": "spot_bd",
 }

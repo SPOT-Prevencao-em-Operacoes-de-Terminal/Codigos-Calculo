@@ -1,0 +1,4 @@
+.env
+relatorios_rede/
+__pycache__/
+*.py[cod]

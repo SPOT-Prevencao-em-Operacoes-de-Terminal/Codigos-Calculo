@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.py[cod]
+.aws/
+.codex/
+.agents/
+venv/
+estado_relatorio_eficiencia.json
+relatorios/*.pdf
