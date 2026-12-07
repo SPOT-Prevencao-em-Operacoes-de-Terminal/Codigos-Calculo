@@ -93,10 +93,11 @@ def buscar_leituras_dia_atual(cursor, fk_servidor):
 
 def consolidar_e_selecionar_maiores(registros, data_atual, top_n=TOP_MAIORES_REGISTROS):
     """
-    Consolida as leituras por instante (`dia_hora`) com IOWait e Load em colunas próprias,
+    Consolida as leituras por instante (`dia_hora`) com IOWait, Load e cores em colunas próprias,
     preserva todas as linhas que possuam alerta no dia e seleciona os `top_n` maiores picos.
     """
     por_instante = {}
+    cores_encontrados = set()
 
     for dia_hora, id_comp, valor, grau_alerta in registros:
         if isinstance(dia_hora, str):
@@ -116,6 +117,7 @@ def consolidar_e_selecionar_maiores(registros, data_atual, top_n=TOP_MAIORES_REG
                 "alerta_iowait": None,
                 "alerta_load": None,
                 "outros_alertas": [],
+                "cores": {},
             }
 
         item = por_instante[chave]
@@ -129,8 +131,11 @@ def consolidar_e_selecionar_maiores(registros, data_atual, top_n=TOP_MAIORES_REG
             item["load_1m"] = valor_float
             if grau_alerta:
                 item["alerta_load"] = grau_alerta
-        elif grau_alerta:
-            item["outros_alertas"].append(f"Core {id_comp - 50}: {grau_alerta}")
+        elif id_comp >= 50:
+            cores_encontrados.add(id_comp)
+            item["cores"][id_comp] = valor_float
+            if grau_alerta:
+                item["outros_alertas"].append(f"Core {id_comp - 50}: {grau_alerta}")
 
     linhas_consolidadas = []
     for item in por_instante.values():
@@ -146,8 +151,10 @@ def consolidar_e_selecionar_maiores(registros, data_atual, top_n=TOP_MAIORES_REG
         item["score_pico"] = score_pico
         linhas_consolidadas.append(item)
 
+    cores_ids = sorted(cores_encontrados)
+
     if not linhas_consolidadas:
-        return [], 0, 0
+        return [], 0, 0, cores_ids
 
     total_alertas = sum(1 for item in linhas_consolidadas if item["tem_alerta"])
 
@@ -159,13 +166,13 @@ def consolidar_e_selecionar_maiores(registros, data_atual, top_n=TOP_MAIORES_REG
     selecionados = com_alerta + sem_alerta[:top_n]
     selecionados.sort(key=lambda x: (x["tem_alerta"], x["score_pico"]), reverse=True)
 
-    return selecionados, len(linhas_consolidadas), total_alertas
+    return selecionados, len(linhas_consolidadas), total_alertas, cores_ids
 
 
-def gerar_csv_relatorio(hostname, data_atual, linhas_selecionadas):
+def gerar_csv_relatorio(hostname, data_atual, linhas_selecionadas, cores_ids):
     """
-    Gera o arquivo CSV com IOWait primeiro, Load em colunas próprias em seguida
-    e destaque visual para alertas.
+    Gera o arquivo CSV com IOWait primeiro, Load em colunas próprias em seguida,
+    alertas e as colunas de cada core com seu respectivo processamento na ordem do SELECT.
     """
     hostname_limpo = "".join(
         ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(hostname)
@@ -182,6 +189,10 @@ def gerar_csv_relatorio(hostname, data_atual, linhas_selecionadas):
         "Alerta_IOWait",
         "Alerta_Load",
     ]
+    for id_comp in cores_ids:
+        indice_core = id_comp - 50
+        cabecalho.append(f"core_{indice_core}")
+        cabecalho.append(f"uso_core_{indice_core} (%)")
 
     with open(caminho_arquivo, mode="w", newline="", encoding="utf-8-sig") as arquivo_csv:
         escritor = csv.writer(arquivo_csv, delimiter=";")
@@ -195,7 +206,7 @@ def gerar_csv_relatorio(hostname, data_atual, linhas_selecionadas):
             alerta_io = f"[ALERTA] {item['alerta_iowait']}" if item["alerta_iowait"] else "Sem alerta"
             alerta_ld = f"[ALERTA] {item['alerta_load']}" if item["alerta_load"] else "Sem alerta"
 
-            escritor.writerow([
+            linha = [
                 dia_hora_dt.strftime("%Y-%m-%d"),
                 dia_hora_dt.strftime("%H:%M:%S"),
                 dia_hora_dt.strftime("%Y-%m-%d %H:%M:%S"),
@@ -203,7 +214,14 @@ def gerar_csv_relatorio(hostname, data_atual, linhas_selecionadas):
                 load_str,
                 alerta_io,
                 alerta_ld,
-            ])
+            ]
+            for id_comp in cores_ids:
+                indice_core = id_comp - 50
+                valor_core = item["cores"].get(id_comp)
+                linha.append(f"core_{indice_core}")
+                linha.append(f"{valor_core:.2f}" if valor_core is not None else "-")
+
+            escritor.writerow(linha)
 
     return caminho_arquivo, nome_arquivo
 
@@ -287,7 +305,7 @@ def main():
         print(f"Servidor localizado: id_servidor={id_servidor} | hostname={hostname}")
 
         registros = buscar_leituras_dia_atual(cursor, id_servidor)
-        selecionados, total_ciclos_dia, total_alertas = consolidar_e_selecionar_maiores(
+        selecionados, total_ciclos_dia, total_alertas, cores_ids = consolidar_e_selecionar_maiores(
             registros, data_atual, TOP_MAIORES_REGISTROS
         )
 
@@ -297,7 +315,7 @@ def main():
                 f"({data_atual.strftime('%Y-%m-%d')}) para o servidor '{hostname}'."
             )
 
-        caminho_csv, nome_csv = gerar_csv_relatorio(hostname, data_atual, selecionados)
+        caminho_csv, nome_csv = gerar_csv_relatorio(hostname, data_atual, selecionados, cores_ids)
         print(
             f"Relatório CSV gerado em: {caminho_csv} "
             f"({len(selecionados)} pico(s)/alerta(s) selecionado(s) de {total_ciclos_dia} ciclo(s) no dia)."
