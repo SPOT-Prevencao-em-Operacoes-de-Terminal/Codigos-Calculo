@@ -1,6 +1,6 @@
 .env
 __pycache__/
-*.pyc
+*.py[cod]
 venv_linux/
 *.log
-*.csv
+relatorios_rede/
